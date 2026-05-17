@@ -1,0 +1,44 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Virtual Environments
+.venv/
+venv/
+ENV/
+env/
+
+# IDEs and Editors
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Large Dataset ZIPs (>100MB limit on GitHub)
+*.zip
+BOLD5000_ROIs.zip
+BOLD5000_Stimuli_Images.zip
+BOLD5000_Stimuli.zip
+
+# Extracted Data & Huge Folders
+BOLD500_ROIs/
+BOLD500_Stimuli/
+BOLD500_Stimuli_Extracted/
+
+# Extracted Features and Numpy Arrays
+*.npy
+CSI1_clip_features.npy
+CSI1_image_features_resnet50.npy
+
+# Generated Visual Output & Images
+*.png
+!README_assets/ # Allow assets if you want to store them in a specific folder later
+dream_gallery.png
+dream_result.png
+clip_dream_result.png
+output.png
+
+# Jupyter Notebook checkpoints
+.ipynb_checkpoints/
