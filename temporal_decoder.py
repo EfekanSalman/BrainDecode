@@ -1,14 +1,14 @@
 """
-Temporal Brain Decoder: Zaman Serisi ile Beyin Okuma
+Temporal Brain Decoder: Reading Brain with Time Series
 =====================================================
-Beynin bir resme baktıktan sonraki 5 zaman adımını (TR1→TR5)
-tek bir sekans olarak işleyerek zamansal dinamikleri yakalar.
+Captures temporal dynamics by processing the 5 time steps (TR1→TR5)
+after a person looks at an image as a single sequence.
 
 Model D: Bidirectional LSTM Decoder
 Model E: Transformer Decoder
-Model F: Temporal Averaging + Ridge (kontrol)
+Model F: Temporal Averaging + Ridge (control)
 
-Karşılaştırma: Önceki en iyi model (Ridge 10 ROI, tek an) dahil.
+Comparison: Includes previous best model (Ridge 10 ROIs, single time point).
 """
 
 import numpy as np
@@ -28,21 +28,21 @@ import math
 import time
 
 print("=" * 65)
-print("  TEMPORAL BRAIN DECODER: Zaman Serisi ile Beyin Okuma")
+print("  TEMPORAL BRAIN DECODER: Reading Brain with Time Series")
 print("=" * 65)
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
-print(f"\nCihaz: {device}")
+print(f"\nDevice: {device}")
 
-# ─── 1. TÜM TR'LERİ YÜKLE → (5254, 5, 1685) ───
-print("\n[1/5] 5 zaman adımı × 10 ROI yükleniyor...")
+# ─── 1. LOAD ALL TRs → (5254, 5, 1685) ───
+print("\n[1/5] Loading 5 time steps × 10 ROIs...")
 
 roi_names = ['LHEarlyVis', 'LHLOC', 'LHOPA', 'LHPPA', 'LHRSC',
              'RHEarlyVis', 'RHLOC', 'RHOPA', 'RHPPA', 'RHRSC']
 tr_files = ['CSI1_ROIs_TR1.mat', 'CSI1_ROIs_TR2.mat', 'CSI1_ROIs_TR3.mat',
             'CSI1_ROIs_TR4.mat', 'CSI1_ROIs_TR5.mat']
 
-temporal_data = []  # Her TR için (5254, 1685)
+temporal_data = []  # (5254, 1685) for each TR
 for tr_file in tr_files:
     data = loadmat(f'BOLD500_ROIs/ROIs/CSI1/mat/{tr_file}')
     all_rois = np.hstack([data[roi] for roi in roi_names])
@@ -51,25 +51,25 @@ for tr_file in tr_files:
 
 # (5254, 5, 1685)
 X_temporal = np.stack(temporal_data, axis=1)
-print(f"\n   Zamansal veri boyutu: {X_temporal.shape}")
-print(f"   (örnek sayısı, zaman adımı, voksel)")
+print(f"\n   Temporal data shape: {X_temporal.shape}")
+print(f"   (number of samples, time steps, voxels)")
 
-# Tek an verisi (önceki en iyi model ile karşılaştırma için)
+# Single time point data (for comparison with previous best model)
 data_tr34 = loadmat('BOLD500_ROIs/ROIs/CSI1/mat/CSI1_ROIs_TR34.mat')
 X_single = np.hstack([data_tr34[roi] for roi in roi_names])  # (5254, 1685)
 
-# CLIP hedefleri
+# CLIP targets
 Y_clip = np.load("CSI1_clip_features.npy")
 
-# Geçersiz verileri filtrele
+# Filter out invalid data
 valid_idx = ~np.all(Y_clip == 0, axis=1)
 X_temporal = X_temporal[valid_idx]
 X_single = X_single[valid_idx]
 Y_clip = Y_clip[valid_idx]
 
-print(f"   Geçerli veri: {X_temporal.shape[0]} örnek")
+print(f"   Valid data: {X_temporal.shape[0]} samples")
 
-# ─── 2. YARDIMCI FONKSİYONLAR ───
+# ─── 2. UTILITY FUNCTIONS ───
 kf = KFold(n_splits=10, shuffle=True, random_state=42)
 
 
@@ -109,7 +109,7 @@ class LSTMDecoder(nn.Module):
     def forward(self, x):
         # x: (batch, seq_len=5, features=1685)
         lstm_out, _ = self.lstm(x)
-        # Son zaman adımının çıktısını al
+        # Take the output of the last time step
         last_output = lstm_out[:, -1, :]  # (batch, hidden*2)
         return self.fc(last_output)
 
@@ -154,21 +154,21 @@ class TransformerDecoder(nn.Module):
         x = self.input_proj(x)   # (batch, 5, d_model)
         x = self.pos_encoder(x)
         x = self.transformer(x)  # (batch, 5, d_model)
-        # Tüm zaman adımlarının ortalaması (mean pooling)
+        # Average of all time steps (mean pooling)
         x = x.mean(dim=1)        # (batch, d_model)
         return self.fc(x)
 
 
-# ─── ZAMANSAL MODEL EĞİTİM FONKSİYONU ───
+# ─── TEMPORAL MODEL TRAINING FUNCTION ───
 def train_temporal_model(model_class, model_kwargs, X, Y, label, epochs=80, lr=0.001, batch_size=128):
-    print(f"\n   [{label}] Eğitiliyor ({epochs} epoch)...")
+    print(f"\n   [{label}] Training ({epochs} epochs)...")
     top1_list, top5_list = [], []
 
     for fold, (train_idx, test_idx) in enumerate(kf.split(X)):
-        # Zamansal veriyi ölçeklendir (her TR ayrı)
+        # Scale temporal data (each TR separately)
         X_tr_raw, X_te_raw = X[train_idx], X[test_idx]
 
-        # Her zaman adımını ayrı standartlaştır
+        # Standardize each time step separately
         X_tr_scaled = np.zeros_like(X_tr_raw)
         X_te_scaled = np.zeros_like(X_te_raw)
         for t in range(X_tr_raw.shape[1]):
@@ -180,7 +180,7 @@ def train_temporal_model(model_class, model_kwargs, X, Y, label, epochs=80, lr=0
         Y_tr = scaler_Y.fit_transform(Y[train_idx])
         Y_te = scaler_Y.transform(Y[test_idx])
 
-        # Tensörler
+        # Tensors
         X_tr_t = torch.FloatTensor(X_tr_scaled).to(device)
         Y_tr_t = torch.FloatTensor(Y_tr).to(device)
         X_te_t = torch.FloatTensor(X_te_scaled).to(device)
@@ -215,18 +215,18 @@ def train_temporal_model(model_class, model_kwargs, X, Y, label, epochs=80, lr=0
         top5_list.append(t5)
 
         if (fold + 1) % 5 == 0:
-            print(f"     Fold {fold+1}/10 tamamlandı")
+            print(f"     Fold {fold+1}/10 completed")
 
     avg_t1 = np.mean(top1_list) * 100
     avg_t5 = np.mean(top5_list) * 100
-    print(f"   [{label}] Top-1: %{avg_t1:.2f} | Top-5: %{avg_t5:.2f}")
+    print(f"   [{label}] Top-1: {avg_t1:.2f}% | Top-5: {avg_t5:.2f}%")
     return avg_t1, avg_t5
 
 
 # ─── MODEL F: Temporal Averaging + Ridge ───
 def run_temporal_avg_ridge(X_temporal, Y, label):
-    print(f"\n   [{label}] Çalıştırılıyor...")
-    # 5 TR'nin ortalamasını al → (5254, 1685)
+    print(f"\n   [{label}] Running...")
+    # Average of 5 TRs → (5254, 1685)
     X_avg = X_temporal.mean(axis=1)
     top1_list, top5_list = [], []
     scaler_X = StandardScaler()
@@ -246,13 +246,13 @@ def run_temporal_avg_ridge(X_temporal, Y, label):
 
     avg_t1 = np.mean(top1_list) * 100
     avg_t5 = np.mean(top5_list) * 100
-    print(f"   [{label}] Top-1: %{avg_t1:.2f} | Top-5: %{avg_t5:.2f}")
+    print(f"   [{label}] Top-1: {avg_t1:.2f}% | Top-5: {avg_t5:.2f}%")
     return avg_t1, avg_t5
 
 
-# ─── Önceki en iyi: Ridge (10 ROI, TR34) ───
+# ─── Previous Best: Ridge (10 ROIs, TR34) ───
 def run_ridge_baseline(X, Y, label):
-    print(f"\n   [{label}] Çalıştırılıyor...")
+    print(f"\n   [{label}] Running...")
     top1_list, top5_list = [], []
     scaler_X = StandardScaler()
     scaler_Y = StandardScaler()
@@ -269,15 +269,15 @@ def run_ridge_baseline(X, Y, label):
         top5_list.append(t5)
     avg_t1 = np.mean(top1_list) * 100
     avg_t5 = np.mean(top5_list) * 100
-    print(f"   [{label}] Top-1: %{avg_t1:.2f} | Top-5: %{avg_t5:.2f}")
+    print(f"   [{label}] Top-1: {avg_t1:.2f}% | Top-5: {avg_t5:.2f}%")
     return avg_t1, avg_t5
 
 
-# ─── 3. MODELLERİ ÇALIŞTIR ───
-print("\n[3/5] Modeller eğitiliyor ve karşılaştırılıyor...")
+# ─── 3. RUN MODELS ───
+print("\n[3/5] Training and comparing models...")
 start = time.time()
 
-# Önceki en iyi: Ridge (10 ROI, tek an TR34)
+# Previous Best: Ridge (10 ROIs, single time point TR34)
 t1_prev, t5_prev = run_ridge_baseline(X_single, Y_clip, "Prev Best: Ridge (TR34)")
 
 # Model F: Temporal Averaging + Ridge
@@ -303,29 +303,29 @@ t1_e, t5_e = train_temporal_model(
 
 elapsed = time.time() - start
 
-# ─── 4. SONUÇ TABLOSU ───
+# ─── 4. RESULTS TABLE ───
 print("\n\n" + "=" * 65)
-print("  ZAMANSAL MODEL KARŞILAŞTIRMA SONUÇLARI")
+print("  TEMPORAL MODEL COMPARISON RESULTS")
 print("=" * 65)
 print(f"\n  {'Model':<35} {'Top-1':>8} {'Top-5':>8}")
-print(f"  {'-'*51}")
-print(f"  {'Prev Best: Ridge (TR34, tek an)':<35} {'%'+f'{t1_prev:.2f}':>8} {'%'+f'{t5_prev:.2f}':>8}")
-print(f"  {'Model F: TemporalAvg + Ridge':<35} {'%'+f'{t1_f:.2f}':>8} {'%'+f'{t5_f:.2f}':>8}")
-print(f"  {'Model D: BiLSTM (TR1→TR5)':<35} {'%'+f'{t1_d:.2f}':>8} {'%'+f'{t5_d:.2f}':>8}")
-print(f"  {'Model E: Transformer (TR1→TR5)':<35} {'%'+f'{t1_e:.2f}':>8} {'%'+f'{t5_e:.2f}':>8}")
-print(f"\n  Rastgele Şans: Top-1 %0.19 | Top-5 %0.95")
-print(f"  Toplam Süre: {elapsed:.0f} saniye")
+print(f"  {'-'*53}")
+print(f"  {'Prev Best: Ridge (TR34, single time)':<35} {f'{t1_prev:.2f}%':>8} {f'{t5_prev:.2f}%':>8}")
+print(f"  {'Model F: TemporalAvg + Ridge':<35} {f'{t1_f:.2f}%':>8} {f'{t5_f:.2f}%':>8}")
+print(f"  {'Model D: BiLSTM (TR1→TR5)':<35} {f'{t1_d:.2f}%':>8} {f'{t5_d:.2f}%':>8}")
+print(f"  {'Model E: Transformer (TR1→TR5)':<35} {f'{t1_e:.2f}%':>8} {f'{t5_e:.2f}%':>8}")
+print(f"\n  Random Guess: Top-1 0.19% | Top-5 0.95%")
+print(f"  Total Time: {elapsed:.0f} seconds")
 print("=" * 65)
 
-# ─── 5. KARŞILAŞTIRMA GRAFİĞİ ───
-print("\n[5/5] Karşılaştırma grafiği oluşturuluyor...")
+# ─── 5. COMPARISON GRAPH ───
+print("\n[5/5] Creating comparison graph...")
 
-models = ['Ridge\n(TR34, tek an)', 'TemporalAvg\n+Ridge', 'BiLSTM\n(TR1→TR5)', 'Transformer\n(TR1→TR5)']
+models = ['Ridge\n(TR34, single time)', 'TemporalAvg\n+Ridge', 'BiLSTM\n(TR1→TR5)', 'Transformer\n(TR1→TR5)']
 top1_scores = [t1_prev, t1_f, t1_d, t1_e]
 top5_scores = [t5_prev, t5_f, t5_d, t5_e]
 
 fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(16, 7))
-fig.suptitle("Zamansal Brain Decoder Karşılaştırması\n(CLIP Image Identification, 10-Fold CV, 10 ROI, 1685 voksel)",
+fig.suptitle("Temporal Brain Decoder Model Comparison\n(CLIP Image Identification, 10-Fold CV, 10 ROIs, 1685 voxels)",
              fontsize=15, fontweight='bold', color='white')
 fig.patch.set_facecolor('#0d1117')
 
@@ -333,9 +333,9 @@ bar_colors = ['#8b949e', '#3fb950', '#58a6ff', '#e94560']
 
 # Top-1
 bars1 = ax1.bar(models, top1_scores, color=bar_colors, width=0.6, edgecolor='#30363d', linewidth=1.5)
-ax1.axhline(y=0.19, color='#f0883e', linestyle='--', linewidth=1.5, label='Rastgele Şans (%0.19)')
+ax1.axhline(y=0.19, color='#f0883e', linestyle='--', linewidth=1.5, label='Random Guess (0.19%)')
 ax1.set_title("Top-1 Accuracy (%)", fontsize=14, fontweight='bold', color='#58a6ff', pad=15)
-ax1.set_ylabel("Doğruluk (%)", color='white', fontsize=12)
+ax1.set_ylabel("Accuracy (%)", color='white', fontsize=12)
 ax1.set_facecolor('#161b22')
 ax1.tick_params(colors='white')
 ax1.legend(fontsize=10, facecolor='#21262d', edgecolor='#30363d', labelcolor='white')
@@ -343,13 +343,13 @@ for spine in ax1.spines.values():
     spine.set_color('#30363d')
 for bar, val in zip(bars1, top1_scores):
     ax1.text(bar.get_x() + bar.get_width()/2, bar.get_height() + 0.08,
-             f'%{val:.2f}', ha='center', va='bottom', fontweight='bold', color='white', fontsize=11)
+             f'{val:.2f}%', ha='center', va='bottom', fontweight='bold', color='white', fontsize=11)
 
 # Top-5
 bars2 = ax2.bar(models, top5_scores, color=bar_colors, width=0.6, edgecolor='#30363d', linewidth=1.5)
-ax2.axhline(y=0.95, color='#f0883e', linestyle='--', linewidth=1.5, label='Rastgele Şans (%0.95)')
+ax2.axhline(y=0.95, color='#f0883e', linestyle='--', linewidth=1.5, label='Random Guess (0.95%)')
 ax2.set_title("Top-5 Accuracy (%)", fontsize=14, fontweight='bold', color='#58a6ff', pad=15)
-ax2.set_ylabel("Doğruluk (%)", color='white', fontsize=12)
+ax2.set_ylabel("Accuracy (%)", color='white', fontsize=12)
 ax2.set_facecolor('#161b22')
 ax2.tick_params(colors='white')
 ax2.legend(fontsize=10, facecolor='#21262d', edgecolor='#30363d', labelcolor='white')
@@ -357,11 +357,11 @@ for spine in ax2.spines.values():
     spine.set_color('#30363d')
 for bar, val in zip(bars2, top5_scores):
     ax2.text(bar.get_x() + bar.get_width()/2, bar.get_height() + 0.2,
-             f'%{val:.2f}', ha='center', va='bottom', fontweight='bold', color='white', fontsize=11)
+             f'{val:.2f}%', ha='center', va='bottom', fontweight='bold', color='white', fontsize=11)
 
 plt.tight_layout(rect=[0, 0, 1, 0.90])
 plt.savefig("temporal_comparison.png", dpi=150, bbox_inches='tight', facecolor='#0d1117')
 plt.close()
 
-print("\nKaydedildi: temporal_comparison.png")
+print("\nSaved: temporal_comparison.png")
 print("=" * 65)

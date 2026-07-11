@@ -8,35 +8,35 @@ import time
 
 print("--- Visual Brain Decoding: Feature Regression & Identification ---")
 
-# 1. Veri Yükleme
-print("1. fMRI verileri (LHLOC & LHEarlyVis) ve ResNet50 Görsel Özellikleri yükleniyor...")
+# 1. Data Loading
+print("1. Loading fMRI data (LHLOC & LHEarlyVis) and ResNet50 Visual Features...")
 mat_path = 'BOLD500_ROIs/ROIs/CSI1/mat/CSI1_ROIs_TR34.mat'
 data = loadmat(mat_path)
 
 fmri_loc = data['LHLOC']
 fmri_ev = data['LHEarlyVis']
-X = np.hstack((fmri_ev, fmri_loc))  # (5254, voxel_sayısı)
+X = np.hstack((fmri_ev, fmri_loc))  # (5254, voxel_count)
 
 Y = np.load("CSI1_image_features_resnet50.npy") # (5254, 2048)
 
-print(f"fMRI (Girdi - X) Boyutu: {X.shape}")
-print(f"ResNet50 Özellik (Hedef - Y) Boyutu: {Y.shape}")
+print(f"fMRI (Input - X) Shape: {X.shape}")
+print(f"ResNet50 Feature (Target - Y) Shape: {Y.shape}")
 
 valid_idx = ~np.all(Y == 0, axis=1)
 X = X[valid_idx]
 Y = Y[valid_idx]
 
-print(f"Geçerli veri sayısı: {X.shape[0]}")
+print(f"Valid data count: {X.shape[0]}")
 
-# Standartlaştırma (Çok Önemli!)
+# Standardization (Very Important!)
 scaler_X = StandardScaler()
 X = scaler_X.fit_transform(X)
 
 scaler_Y = StandardScaler()
 Y = scaler_Y.fit_transform(Y)
 
-# 2. Model ve Değerlendirme (Cross-Validation)
-print("\n2. Ridge Regression ile Brain Decoder Eğitimi (10-Fold CV)...")
+# 2. Model and Evaluation (Cross-Validation)
+print("\n2. Brain Decoder Training with Ridge Regression (10-Fold CV)...")
 kf = KFold(n_splits=10, shuffle=True, random_state=42)
 
 top1_accuracies = []
@@ -49,11 +49,11 @@ for train_index, test_index in kf.split(X):
     X_train, X_test = X[train_index], X[test_index]
     Y_train, Y_test = Y[train_index], Y[test_index]
     
-    # Çoklu Alpha değerleri ile RidgeCV (En iyi alpha'yı otomatik bulur)
+    # RidgeCV with multiple Alpha values (automatically finds the best alpha)
     decoder = RidgeCV(alphas=[10.0, 100.0, 1000.0, 10000.0]) 
     decoder.fit(X_train, Y_train)
     
-    # 3. Test Setinde Tahmin
+    # 3. Prediction on the Test Set
     Y_pred = decoder.predict(X_test)
     
     # 4. Image Identification (Cosine Similarity)
@@ -75,16 +75,16 @@ for train_index, test_index in kf.split(X):
     top1_accuracies.append(fold_top1 / num_test)
     top5_accuracies.append(fold_top5 / num_test)
     
-    print(f"Fold {fold} - Top-1 Acc: %{top1_accuracies[-1]*100:.2f} | Top-5 Acc: %{top5_accuracies[-1]*100:.2f} (En iyi alpha: {decoder.alpha_})")
+    print(f"Fold {fold} - Top-1 Acc: {top1_accuracies[-1]*100:.2f}% | Top-5 Acc: {top5_accuracies[-1]*100:.2f}% (Best alpha: {decoder.alpha_})")
     fold += 1
 
-# 5. Sonuç Raporu
+# 5. Results Report
 print("\n" + "="*50)
-print("BRAIN DECODING - IMAGE IDENTIFICATION SONUÇLARI")
+print("BRAIN DECODING - IMAGE IDENTIFICATION RESULTS")
 print("="*50)
-print(f"Ortalama Top-1 Başarısı: %{np.mean(top1_accuracies)*100:.2f}")
-print(f"Ortalama Top-5 Başarısı: %{np.mean(top5_accuracies)*100:.2f}")
-print(f"Rastgele Tahmin Şansı (Top-1): %{1/len(Y_test)*100:.2f}")
-print(f"Rastgele Tahmin Şansı (Top-5): %{5/len(Y_test)*100:.2f}")
-print(f"Eğitim ve Test Süresi: {time.time() - start_time:.1f} saniye")
+print(f"Average Top-1 Accuracy: {np.mean(top1_accuracies)*100:.2f}%")
+print(f"Average Top-5 Accuracy: {np.mean(top5_accuracies)*100:.2f}%")
+print(f"Random Guess Chance (Top-1): {1/len(Y_test)*100:.2f}%")
+print(f"Random Guess Chance (Top-5): {5/len(Y_test)*100:.2f}%")
+print(f"Training and Testing Time: {time.time() - start_time:.1f} seconds")
 print("="*50)

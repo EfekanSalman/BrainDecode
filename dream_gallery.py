@@ -1,8 +1,8 @@
 """
-Dream Gallery: 20 Farklı Beyin Sinyalinden Toplu Rüya Galerisi
+Dream Gallery: Bulk Dream Gallery from 20 Different Brain Signals
 ================================================================
-Her kategori (COCO, ImageNet, Scene) için dengeli örnekler seçilir.
-Her örnek için: Orijinal | Beyin Tahmini | CLIP Rüya üçlüsü gösterilir.
+Balanced samples are selected for each category (COCO, ImageNet, Scene).
+For each sample: Original | Brain Prediction | CLIP Dream triplet is shown.
 """
 
 import os
@@ -21,14 +21,14 @@ from diffusers import StableDiffusionPipeline
 from tqdm import tqdm
 
 print("=" * 60)
-print("  DREAM GALLERY: 20 Beyin Sinyalinden Rüya Galerisi")
+print("  DREAM GALLERY: Dream Gallery from 20 Brain Signals")
 print("=" * 60)
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
-print(f"\n[1/6] Cihaz: {device}")
+print(f"\n[1/6] Device: {device}")
 
-# ─── 2. Veri Yükleme ───
-print("[2/6] Veriler yükleniyor...")
+# ─── 2. Data Loading ───
+print("[2/6] Loading data...")
 mat_path = 'BOLD500_ROIs/ROIs/CSI1/mat/CSI1_ROIs_TR34.mat'
 data = loadmat(mat_path)
 X = np.hstack((data['LHEarlyVis'], data['LHLOC']))
@@ -48,14 +48,14 @@ scaler_Y = StandardScaler().fit(Y_clip)
 X_scaled = scaler_X.transform(X)
 Y_scaled = scaler_Y.transform(Y_clip)
 
-# ─── 3. Brain Decoder Eğitimi ───
-print("[3/6] Ridge Regression Decoder eğitiliyor...")
+# ─── 3. Brain Decoder Training ───
+print("[3/6] Training Ridge Regression Decoder...")
 decoder = RidgeCV(alphas=[1000.0, 10000.0, 100000.0])
 decoder.fit(X_scaled, Y_scaled)
-print(f"   En iyi alpha: {decoder.alpha_}")
+print(f"   Best alpha: {decoder.alpha_}")
 
-# ─── 4. Stratejik Örnek Seçimi (7 COCO, 7 ImageNet, 6 Scene) ───
-print("[4/6] 20 örnek seçiliyor (dengeli kategoriler)...")
+# ─── 4. Strategic Sample Selection (7 COCO, 7 ImageNet, 6 Scene) ───
+print("[4/6] Selecting 20 samples (balanced categories)...")
 
 coco_idx = [i for i, n in enumerate(image_names) if 'COCO' in n and not n.startswith('rep_')]
 imagenet_idx = [i for i, n in enumerate(image_names) if (n.startswith('n') and n[1].isdigit()) and not n.startswith('rep_')]
@@ -68,10 +68,10 @@ selected += list(np.random.choice(imagenet_idx, 7, replace=False))
 selected += list(np.random.choice(scene_idx, 6, replace=False))
 np.random.shuffle(selected)
 
-print(f"   COCO: 7, ImageNet: 7, Scene: 6 = Toplam {len(selected)} örnek")
+print(f"   COCO: 7, ImageNet: 7, Scene: 6 = Total {len(selected)} samples")
 
-# ─── 5. CLIP Metin Prompt Hazırlığı ───
-print("[5/6] CLIP metin eşleştirme ve Stable Diffusion hazırlanıyor...")
+# ─── 5. CLIP Text Prompt Preparation ───
+print("[5/6] Preparing CLIP text matching and Stable Diffusion...")
 
 clip_model, _, _ = open_clip.create_model_and_transforms('ViT-B-32', pretrained='openai')
 tokenizer = open_clip.get_tokenizer('ViT-B-32')
@@ -119,11 +119,11 @@ with torch.no_grad():
     text_features = text_features / text_features.norm(dim=-1, keepdim=True)
     text_features_np = text_features.cpu().numpy()
 
-# CLIP modeli belleği boşalt
+# Free CLIP model memory
 del clip_model
 torch.cuda.empty_cache()
 
-# Stable Diffusion yükle
+# Load Stable Diffusion
 sd_pipe = StableDiffusionPipeline.from_pretrained(
     "runwayml/stable-diffusion-v1-5",
     torch_dtype=torch.float16,
@@ -131,7 +131,7 @@ sd_pipe = StableDiffusionPipeline.from_pretrained(
 )
 sd_pipe = sd_pipe.to(device)
 
-# Resim bulma fonksiyonu
+# Image finder function
 base_img_path = 'BOLD500_Stimuli_Extracted/BOLD5000_Stimuli/Scene_Stimuli/Presented_Stimuli'
 
 def find_image_path(img_name):
@@ -144,56 +144,56 @@ def find_image_path(img_name):
             return full_path
     return None
 
-# ─── 6. Galeri Oluşturma ───
-print("[6/6] 20 rüya üretiliyor ve galeri oluşturuluyor...\n")
+# ─── 6. Gallery Generation ───
+print("[6/6] Generating 20 dreams and creating gallery...\n")
 
 NUM_SAMPLES = len(selected)
-COLS = 4  # Orijinal | Tahmin #1 | CLIP Rüya | Prompt Bilgisi
+COLS = 4  # Original | Prediction #1 | CLIP Dream | Prompt Info
 ROWS = NUM_SAMPLES
 
 fig, axes = plt.subplots(ROWS, COLS, figsize=(24, ROWS * 3.5))
-fig.suptitle("🧠 DREAM GALLERY: 20 Beyin Sinyalinden Rüya Rekonstrüksiyonu",
+fig.suptitle("🧠 DREAM GALLERY: Reconstructing Dreams from 20 Brain Signals",
              fontsize=20, fontweight='bold', color='white', y=0.995)
 fig.patch.set_facecolor('#0d1117')
 
 results_summary = []
 
-for row, test_idx in enumerate(tqdm(selected, desc="Rüyalar Üretiliyor")):
+for row, test_idx in enumerate(tqdm(selected, desc="Generating Dreams")):
     brain_signal = X_scaled[test_idx].reshape(1, -1)
     actual_name = image_names[test_idx]
 
-    # Tahmin
+    # Prediction
     predicted_clip = decoder.predict(brain_signal)
     sim_scores = cosine_similarity(predicted_clip, Y_scaled)[0]
     top_idx = np.argsort(sim_scores)[::-1][0]
     nearest_name = image_names[top_idx]
 
-    # Metin prompt türet
+    # Deriving text prompt
     pred_original = scaler_Y.inverse_transform(predicted_clip)
     pred_original = pred_original / np.linalg.norm(pred_original, axis=-1, keepdims=True)
     text_sim = cosine_similarity(pred_original, text_features_np)[0]
     best_text_idx = np.argsort(text_sim)[::-1][0]
     best_prompt = candidate_prompts[best_text_idx]
 
-    # Resimleri yükle
+    # Load images
     orig_path = find_image_path(actual_name)
     orig_img = Image.open(orig_path).convert('RGB') if orig_path else Image.new('RGB', (256, 256), (80, 80, 80))
 
     near_path = find_image_path(nearest_name)
     near_img = Image.open(near_path).convert('RGB') if near_path else Image.new('RGB', (256, 256), (80, 80, 80))
 
-    # Rüya üret
+    # Generate dream
     dream_prompt = f"{best_prompt}, detailed, sharp focus, professional photography"
     with torch.no_grad():
         dream_img = sd_pipe(
             prompt=dream_prompt,
             negative_prompt="blurry, low quality, text, watermark",
-            num_inference_steps=20,  # Hız için 20 step
+            num_inference_steps=20,  # 20 steps for speed
             guidance_scale=7.5,
             width=512, height=512
         ).images[0]
 
-    # Kategori belirle
+    # Determine category
     if 'COCO' in actual_name:
         cat = 'COCO'
         cat_color = '#f0883e'
@@ -210,64 +210,64 @@ for row, test_idx in enumerate(tqdm(selected, desc="Rüyalar Üretiliyor")):
         'category': cat
     })
 
-    # Panelleri çiz
-    # Orijinal
+    # Draw panels
+    # Original
     axes[row, 0].imshow(orig_img)
     axes[row, 0].set_title(f"{actual_name[:28]}", fontsize=8, color=cat_color, fontweight='bold', pad=4)
     axes[row, 0].axis('off')
     if row == 0:
-        axes[row, 0].text(0.5, 1.25, "ORİJİNAL", transform=axes[row, 0].transAxes,
+        axes[row, 0].text(0.5, 1.25, "ORIGINAL", transform=axes[row, 0].transAxes,
                           fontsize=12, fontweight='bold', color='#58a6ff', ha='center')
 
-    # Beyin Tahmini
+    # Brain Prediction
     axes[row, 1].imshow(near_img)
     axes[row, 1].set_title(f"{nearest_name[:28]}\nsim: {sim_scores[top_idx]:.3f}",
                            fontsize=8, color='#8b949e', pad=4)
     axes[row, 1].axis('off')
     if row == 0:
-        axes[row, 1].text(0.5, 1.25, "BEYİN TAHMİNİ", transform=axes[row, 1].transAxes,
+        axes[row, 1].text(0.5, 1.25, "BRAIN PREDICTION", transform=axes[row, 1].transAxes,
                           fontsize=12, fontweight='bold', color='#58a6ff', ha='center')
 
-    # CLIP Rüya
+    # CLIP Dream
     axes[row, 2].imshow(dream_img)
     axes[row, 2].set_title(f"\"{best_prompt[:35]}\"", fontsize=8, color='#e94560', fontstyle='italic', pad=4)
     axes[row, 2].axis('off')
     if row == 0:
-        axes[row, 2].text(0.5, 1.25, "CLIP RÜYA", transform=axes[row, 2].transAxes,
+        axes[row, 2].text(0.5, 1.25, "CLIP DREAM", transform=axes[row, 2].transAxes,
                           fontsize=12, fontweight='bold', color='#58a6ff', ha='center')
 
-    # Prompt bilgisi (metin paneli)
+    # Prompt info (text panel)
     ax_info = axes[row, 3]
     ax_info.set_facecolor('#161b22')
     ax_info.axis('off')
     info_text = (
-        f"Kategori: {cat}\n"
-        f"Gerçek: {actual_name[:30]}\n"
-        f"Tahmin: {nearest_name[:30]}\n"
+        f"Category: {cat}\n"
+        f"Actual: {actual_name[:30]}\n"
+        f"Predicted: {nearest_name[:30]}\n"
         f"Prompt: \"{best_prompt[:35]}\"\n"
-        f"Benzerlik: {sim_scores[top_idx]:.4f}"
+        f"Similarity: {sim_scores[top_idx]:.4f}"
     )
     ax_info.text(0.05, 0.5, info_text, transform=ax_info.transAxes,
                  fontsize=8, color='#c9d1d9', verticalalignment='center',
                  fontfamily='monospace',
                  bbox=dict(boxstyle='round,pad=0.5', facecolor='#21262d', edgecolor='#30363d'))
     if row == 0:
-        ax_info.text(0.5, 1.25, "DETAYLAR", transform=ax_info.transAxes,
+        ax_info.text(0.5, 1.25, "DETAILS", transform=ax_info.transAxes,
                      fontsize=12, fontweight='bold', color='#58a6ff', ha='center')
 
 plt.subplots_adjust(hspace=0.35, wspace=0.08, top=0.97, bottom=0.01)
 plt.savefig("dream_gallery.png", dpi=120, bbox_inches='tight', facecolor='#0d1117')
 plt.close()
 
-# ─── Özet İstatistikler ───
+# ─── Summary Statistics ───
 print("\n" + "=" * 60)
-print("  DREAM GALLERY TAMAMLANDI!")
+print("  DREAM GALLERY COMPLETED!")
 print("=" * 60)
 avg_sim = np.mean([r['sim'] for r in results_summary])
-print(f"\n  Toplam Örnek: {NUM_SAMPLES}")
-print(f"  Ortalama Benzerlik: {avg_sim:.4f}")
+print(f"\n  Total Samples: {NUM_SAMPLES}")
+print(f"  Average Similarity: {avg_sim:.4f}")
 for cat in ['COCO', 'ImageNet', 'Scene']:
     cat_sims = [r['sim'] for r in results_summary if r['category'] == cat]
-    print(f"  {cat} Ort. Benzerlik: {np.mean(cat_sims):.4f} ({len(cat_sims)} örnek)")
-print(f"\n  Kaydedildi: dream_gallery.png")
+    print(f"  {cat} Avg Similarity: {np.mean(cat_sims):.4f} ({len(cat_sims)} samples)")
+print(f"\n  Saved: dream_gallery.png")
 print("=" * 60)

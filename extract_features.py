@@ -6,22 +6,22 @@ import torchvision.models as models
 from PIL import Image
 from tqdm import tqdm
 
-# Cihaz ayarı (GPU varsa GPU, yoksa CPU)
+# Device configuration (GPU if available, else CPU)
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-print(f"Kullanılan cihaz: {device}")
+print(f"Used device: {device}")
 
-# 1. ResNet50 Modelini Yükleme
-# Önceden ImageNet üzerinde eğitilmiş ResNet50 modelini kullanıyoruz.
-print("ResNet50 modeli yükleniyor...")
+# 1. Load ResNet50 Model
+# Using pre-trained ResNet50 model on ImageNet.
+print("Loading ResNet50 model...")
 model = models.resnet50(weights=models.ResNet50_Weights.DEFAULT)
 model = model.to(device)
 model.eval()
 
-# Sınıflandırma katmanını (fc) atlayıp, sondan bir önceki "avgpool" katmanından özellik alacağız (2048 boyutlu vektör)
+# Bypassing the classification layer (fc) to extract features from the second-to-last "avgpool" layer (2048-dimensional vector)
 feature_extractor = torch.nn.Sequential(*list(model.children())[:-1])
 
-# 2. Resim Ön İşleme (Preprocessing)
-# ResNet50'nin beklediği giriş boyutlarına ve normalizasyon değerlerine uygun dönüştürme
+# 2. Image Preprocessing
+# Transforming according to the input sizes and normalization values expected by ResNet50
 preprocess = transforms.Compose([
     transforms.Resize(256),
     transforms.CenterCrop(224),
@@ -29,7 +29,7 @@ preprocess = transforms.Compose([
     transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
 ])
 
-# 3. Yollar (Paths)
+# 3. Paths
 stim_list_path = 'BOLD500_ROIs/ROIs/stim_lists/CSI01_stim_lists.txt'
 base_img_path = 'BOLD500_Stimuli_Extracted/BOLD5000_Stimuli/Scene_Stimuli/Presented_Stimuli'
 
@@ -38,14 +38,14 @@ with open(stim_list_path, 'r') as f:
 
 def find_image_path(img_name):
     """
-    Resmin hangi klasörde (COCO, ImageNet, Scene) olduğunu bulur.
-    'rep_' ile başlayan tekrar resimlerinin başındaki rep_ kısmını atarak arama yapar.
+    Finds which folder (COCO, ImageNet, Scene) the image is in.
+    Searches by discarding the 'rep_' part at the beginning of repeating images.
     """
     search_name = img_name
     if search_name.startswith("rep_"):
         search_name = search_name[4:]
         
-    # Olası alt klasörler
+    # Possible subfolders
     subfolders = ['COCO', 'ImageNet', 'Scene']
     for folder in subfolders:
         full_path = os.path.join(base_img_path, folder, search_name)
@@ -54,43 +54,43 @@ def find_image_path(img_name):
     
     return None
 
-# 4. Özellik Çıkarımı (Feature Extraction)
+# 4. Feature Extraction
 features_list = []
 missing_images = []
 
-print(f"Toplam işlenecek resim sayısı: {len(image_names)}")
+print(f"Total number of images to process: {len(image_names)}")
 
 with torch.no_grad():
-    for img_name in tqdm(image_names, desc="Özellikler Çıkarılıyor"):
+    for img_name in tqdm(image_names, desc="Extracting Features"):
         img_path = find_image_path(img_name)
         
         if img_path is None:
-            # Eğer resim bulunamazsa, sıfır vektörü ekle (hizalamanın bozulmaması için)
+            # If the image is not found, add a zero vector (to prevent misalignment)
             missing_images.append(img_name)
             features_list.append(np.zeros(2048))
             continue
             
         try:
-            # Resmi aç (Siyah beyaz ise RGB'ye çevir)
+            # Open the image (Convert to RGB if grayscale)
             img = Image.open(img_path).convert('RGB')
-            # Tensöre dönüştür (1, 3, 224, 224)
+            # Transform to tensor (1, 3, 224, 224)
             img_t = preprocess(img).unsqueeze(0).to(device)
-            # Modeli çalıştır
+            # Run the model
             feat = feature_extractor(img_t)
-            # Vektörü (2048,) boyutuna düzleştir
+            # Flatten vector to shape (2048,)
             feat = feat.view(-1).cpu().numpy()
             features_list.append(feat)
         except Exception as e:
-            print(f"Hata ({img_name}): {e}")
+            print(f"Error ({img_name}): {e}")
             missing_images.append(img_name)
             features_list.append(np.zeros(2048))
 
 features_array = np.array(features_list)
-print(f"\nİşlem Tamamlandı. Çıkarılan özellik matrisi boyutu: {features_array.shape}")
+print(f"\nProcessing Completed. Extracted feature matrix shape: {features_array.shape}")
 
 if len(missing_images) > 0:
-    print(f"{len(missing_images)} adet resim bulunamadı/okunamadı.")
+    print(f"{len(missing_images)} images not found/could not be read.")
 
-# 5. Kaydetme
+# 5. Saving
 np.save("CSI1_image_features_resnet50.npy", features_array)
-print("Özellikler 'CSI1_image_features_resnet50.npy' olarak kaydedildi.")
+print("Features saved as 'CSI1_image_features_resnet50.npy'.")

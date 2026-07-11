@@ -1,11 +1,11 @@
 """
-Dream Decoder: Beyin Sinyallerinden Görüntü Rekonstrüksiyonu
+Dream Decoder: Image Reconstruction from Brain Signals
 =============================================================
-Bu script, fMRI beyin sinyallerinden yola çıkarak:
-1. Ridge Regression ile görsel özellik vektörünü tahmin eder
-2. Tahmin edilen vektöre en yakın gerçek resimleri bulur (Nearest Neighbor Retrieval)
-3. En yakın resmi Stable Diffusion img2img ile "rüya versiyonuna" dönüştürür
-4. Orijinal vs Tahmin vs Rüya karşılaştırma paneli oluşturur
+This script, starting from fMRI brain signals:
+1. Predicts the visual feature vector using Ridge Regression
+2. Finds the nearest actual images to the predicted vector (Nearest Neighbor Retrieval)
+3. Converts the nearest image into a "dream version" using Stable Diffusion img2img
+4. Creates an Original vs Prediction vs Dream comparison panel
 """
 
 import os
@@ -22,69 +22,69 @@ from PIL import Image
 from diffusers import StableDiffusionImg2ImgPipeline
 
 print("=" * 60)
-print("  DREAM DECODER: Beyin Sinyallerinden Görüntü Üretimi")
+print("  DREAM DECODER: Image Generation from Brain Signals")
 print("=" * 60)
 
-# ─── 1. GPU Hazırlığı ───
+# ─── 1. GPU Preparation ───
 device = "cuda" if torch.cuda.is_available() else "cpu"
-print(f"\n[1/6] Cihaz: {device}")
+print(f"\n[1/6] Device: {device}")
 
-# ─── 2. Veri Yükleme ───
-print("[2/6] fMRI verileri ve ResNet50 özellikleri yükleniyor...")
+# ─── 2. Data Loading ───
+print("[2/6] Loading fMRI data and ResNet50 features...")
 mat_path = 'BOLD500_ROIs/ROIs/CSI1/mat/CSI1_ROIs_TR34.mat'
 data = loadmat(mat_path)
 X = np.hstack((data['LHEarlyVis'], data['LHLOC']))
 Y = np.load("CSI1_image_features_resnet50.npy")
 
-# Uyaran listesini oku (resim isimleri)
+# Read stimulus list (image names)
 stim_list_path = 'BOLD500_ROIs/ROIs/stim_lists/CSI01_stim_lists.txt'
 with open(stim_list_path, 'r') as f:
     image_names = [line.strip() for line in f.readlines()]
 
-# Geçersiz verileri filtrele
+# Filter out invalid data
 valid_idx = ~np.all(Y == 0, axis=1)
 X = X[valid_idx]
 Y = Y[valid_idx]
 image_names = [n for n, v in zip(image_names, valid_idx) if v]
 
-print(f"   Geçerli veri: {X.shape[0]} örnek, {X.shape[1]} voksel, {Y.shape[1]} özellik")
+print(f"   Valid data: {X.shape[0]} samples, {X.shape[1]} voxels, {Y.shape[1]} features")
 
-# Ölçeklendirme
+# Scaling
 scaler_X = StandardScaler().fit(X)
 scaler_Y = StandardScaler().fit(Y)
 X_scaled = scaler_X.transform(X)
 Y_scaled = scaler_Y.transform(Y)
 
-# ─── 3. Brain Decoder Eğitimi ───
-print("[3/6] Ridge Regression Brain Decoder eğitiliyor...")
+# ─── 3. Brain Decoder Training ───
+print("[3/6] Training Ridge Regression Brain Decoder...")
 decoder = RidgeCV(alphas=[100.0, 1000.0, 10000.0, 100000.0])
 decoder.fit(X_scaled, Y_scaled)
-print(f"   En iyi alpha: {decoder.alpha_}")
+print(f"   Best alpha: {decoder.alpha_}")
 
-# ─── 4. Rastgele Bir Test Sinyali Seç ve Tahmin Yap ───
-print("[4/6] Rastgele bir beyin sinyali seçiliyor ve tahmin yapılıyor...")
+# ─── 4. Select a Random Test Signal and Predict ───
+print("[4/6] Selecting a random brain signal and predicting...")
 np.random.seed(42)
 test_idx = np.random.randint(0, len(X_scaled))
 brain_signal = X_scaled[test_idx].reshape(1, -1)
 actual_features = Y_scaled[test_idx].reshape(1, -1)
 actual_image_name = image_names[test_idx]
 
-# Tahmin
+# Prediction
 predicted_features = decoder.predict(brain_signal)
 
-# En yakın 5 resmi bul (Cosine Similarity)
+# Find the nearest 5 images (Cosine Similarity)
 sim_scores = cosine_similarity(predicted_features, Y_scaled)[0]
-# Kendisini hariç tut (gerçek test senaryosunda olmaz ama gösterim için)
+# Exclude itself (doesn't happen in real test scenario, but for demonstration)
 top_indices = np.argsort(sim_scores)[::-1]
-# Kendisi dahil ilk 5
+# First 5 including itself
 top5_indices = top_indices[:5]
 
-print(f"   Gerçek resim: {actual_image_name}")
-print(f"   En yakın tahminler:")
+print(f"   Actual image: {actual_image_name}")
+print(f"   Nearest predictions:")
 for rank, idx in enumerate(top5_indices):
-    print(f"     {rank+1}. {image_names[idx]} (benzerlik: {sim_scores[idx]:.4f})")
+    print(f"     {rank+1}. {image_names[idx]} (similarity: {sim_scores[idx]:.4f})")
 
-# ─── 5. Resim dosyalarını bul ───
+# ─── 5. Find Image Files ───
 base_img_path = 'BOLD500_Stimuli_Extracted/BOLD5000_Stimuli/Scene_Stimuli/Presented_Stimuli'
 
 def find_image_path(img_name):
@@ -97,23 +97,23 @@ def find_image_path(img_name):
             return full_path
     return None
 
-# Orijinal resmi yükle
+# Load original image
 original_path = find_image_path(actual_image_name)
 if original_path:
     original_img = Image.open(original_path).convert('RGB')
-    print(f"\n   Orijinal resim bulundu: {original_path}")
+    print(f"\n   Original image found: {original_path}")
 else:
-    print(f"   UYARI: Orijinal resim bulunamadı: {actual_image_name}")
+    print(f"   WARNING: Original image not found: {actual_image_name}")
     original_img = Image.new('RGB', (512, 512), (128, 128, 128))
 
-# En yakın tahmin resmini yükle
+# Load nearest prediction image
 nearest_path = find_image_path(image_names[top5_indices[0]])
 if nearest_path:
     nearest_img = Image.open(nearest_path).convert('RGB')
 else:
     nearest_img = Image.new('RGB', (512, 512), (128, 128, 128))
 
-# Top-5 resimleri yükle
+# Load Top-5 images
 top5_images = []
 for idx in top5_indices:
     p = find_image_path(image_names[idx])
@@ -122,8 +122,8 @@ for idx in top5_indices:
     else:
         top5_images.append(Image.new('RGB', (256, 256), (128, 128, 128)))
 
-# ─── 6. Stable Diffusion ile Rüya Versiyonu Üretme ───
-print("\n[5/6] Stable Diffusion modeli yükleniyor (img2img)...")
+# ─── 6. Generate Dream Version with Stable Diffusion ───
+print("\n[5/6] Loading Stable Diffusion model (img2img)...")
 model_id = "runwayml/stable-diffusion-v1-5"
 pipe = StableDiffusionImg2ImgPipeline.from_pretrained(
     model_id,
@@ -132,11 +132,11 @@ pipe = StableDiffusionImg2ImgPipeline.from_pretrained(
 )
 pipe = pipe.to(device)
 
-# Nearest neighbor resmini giriş olarak kullan
-# Prompt: beyin aktivitesinden çıkarılan semantik ipuçları
+# Use nearest neighbor image as input
+# Prompt: semantic hints derived from brain activity
 init_image = nearest_img.resize((512, 512))
 
-# Hangi kategori olduğunu tahmin et (basit heuristik)
+# Predict which category it is (simple heuristic)
 nearest_name = image_names[top5_indices[0]]
 if 'COCO' in nearest_name:
     category_hint = "a photographic scene with objects and people"
@@ -148,30 +148,30 @@ else:
 prompt = f"A dreamlike, surreal version of {category_hint}, as seen through neural activity, soft ethereal glow, slightly blurred edges, dream-like atmosphere"
 negative_prompt = "text, watermark, logo, blurry, low quality"
 
-print("[6/6] Rüya versiyonu oluşturuluyor...")
+print("[6/6] Generating dream version...")
 dream_image = pipe(
     prompt=prompt,
     negative_prompt=negative_prompt,
     image=init_image,
-    strength=0.55,  # 0.0 = değişiklik yok, 1.0 = tamamen yeni
+    strength=0.55,  # 0.0 = no change, 1.0 = completely new
     num_inference_steps=30,
     guidance_scale=7.5
 ).images[0]
 
-# ─── 7. Karşılaştırma Paneli Oluşturma ───
-print("\nKarşılaştırma paneli oluşturuluyor...")
+# ─── 7. Creating Comparison Panel ───
+print("\nCreating comparison panel...")
 
 fig, axes = plt.subplots(2, 4, figsize=(20, 10))
-fig.suptitle("BRAIN DECODING: Beyin Sinyallerinden Görüntü Rekonstrüksiyonu",
+fig.suptitle("BRAIN DECODING: Image Reconstruction from Brain Signals",
              fontsize=16, fontweight='bold', color='white')
 fig.patch.set_facecolor('#1a1a2e')
 
-# Üst satır: Orijinal, Tahmin #1, Rüya Versiyonu, Benzerlik Haritası
+# Top row: Original, Prediction #1, Dream Version, Similarity Map
 titles_top = [
-    f"ORİJİNAL\n({actual_image_name[:30]})",
-    f"BEYİN TAHMİNİ #1\n({image_names[top5_indices[0]][:30]})",
-    "RÜYA VERSİYONU\n(Stable Diffusion)",
-    "BENZERLİK SKORLARI"
+    f"ORIGINAL\n({actual_image_name[:30]})",
+    f"BRAIN PREDICTION #1\n({image_names[top5_indices[0]][:30]})",
+    "DREAM VERSION\n(Stable Diffusion)",
+    "SIMILARITY SCORES"
 ]
 images_top = [original_img, nearest_img, dream_image, None]
 
@@ -180,7 +180,7 @@ for i, (ax, title) in enumerate(zip(axes[0], titles_top)):
     if i < 3:
         ax.imshow(images_top[i])
     else:
-        # Benzerlik skorlarını bar chart olarak göster
+        # Show similarity scores as horizontal bar chart
         labels = [f"#{j+1}" for j in range(5)]
         scores = [sim_scores[idx] for idx in top5_indices]
         colors = ['#e94560' if j == 0 else '#0f3460' for j in range(5)]
@@ -193,12 +193,12 @@ for i, (ax, title) in enumerate(zip(axes[0], titles_top)):
     if i < 3:
         ax.axis('off')
 
-# Alt satır: Top-5 en yakın tahminler
+# Bottom row: Top-5 nearest predictions
 for i, (ax, idx) in enumerate(zip(axes[1], top5_indices[:4])):
     ax.set_facecolor('#16213e')
     if i < len(top5_images):
         ax.imshow(top5_images[i])
-    ax.set_title(f"Tahmin #{i+1}\n{image_names[idx][:25]}\n(sim: {sim_scores[idx]:.4f})",
+    ax.set_title(f"Prediction #{i+1}\n{image_names[idx][:25]}\n(sim: {sim_scores[idx]:.4f})",
                  fontsize=9, color='#a8d8ea', pad=5)
     ax.axis('off')
 
@@ -207,9 +207,9 @@ plt.savefig("dream_result.png", dpi=150, bbox_inches='tight', facecolor='#1a1a2e
 plt.close()
 
 print("\n" + "=" * 60)
-print("  BAŞARILI! Sonuçlar 'dream_result.png' olarak kaydedildi.")
+print("  SUCCESS! Results saved as 'dream_result.png'.")
 print("=" * 60)
-print(f"\n  Orijinal Resim: {actual_image_name}")
-print(f"  Beyin Tahmini:  {image_names[top5_indices[0]]}")
-print(f"  Benzerlik:      {sim_scores[top5_indices[0]]:.4f}")
+print(f"\n  Original Image: {actual_image_name}")
+print(f"  Brain Prediction:  {image_names[top5_indices[0]]}")
+print(f"  Similarity:      {sim_scores[top5_indices[0]]:.4f}")
 print("=" * 60)
